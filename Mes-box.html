@@ -23912,8 +23912,9 @@ function eurWords(n) {
     const k = perOf(l)[1];
     const fin = isoLocal(new Date(new Date(addMonths(p.echeance, k) + 'T12:00:00').getTime() - 864e5));
     const du = Number(p.du ?? echeance(l)), partiel = Number(p.montant) < du - 0.009;
+    const genre = /association/i.test(l.eForme || '') ? 'l’association' : /individuelle|micro/i.test(l.eForme || '') ? 'l’entreprise' : 'la société';
     const locataire = l.lType === 'entreprise'
-      ? `la société ${String(l.eRaison || '').toUpperCase()}${l.eRepNom ? `, représentée par ${[l.eRepCivilite, l.eRepPrenom, String(l.eRepNom).toUpperCase()].filter(Boolean).join(' ')}` : ''}`
+      ? `${genre} ${String(l.eRaison || '').toUpperCase()}${[l.eForme, l.eSiret ? `SIRET ${l.eSiret}` : ''].filter(Boolean).length ? ` (${[l.eForme, l.eSiret ? `SIRET ${l.eSiret}` : ''].filter(Boolean).join(', ')})` : ''}${l.eRepNom ? `, représentée par ${[l.eRepCivilite, l.eRepPrenom, String(l.eRepNom).toUpperCase()].filter(Boolean).join(' ')}` : ''}`
       : [l.lCivilite, l.lPrenom, l.lNom ? String(l.lNom).toUpperCase() : ''].filter(Boolean).join(' ');
     const b = S.boxes.find((x) => x.id === l.boxId) || { numero: l.boxNumero, adresse: l.boxAdresse };
     const T = (t, o = {}) => new TextRun({ text: t, font: 'Arial', size: 21, ...o });
@@ -23945,10 +23946,24 @@ function eurWords(n) {
     if (typeof docx === 'undefined') return note($('banner'), 'err', 'Le module Word n’a pas pu se charger. Rechargez la page.');
     const [doc, nom] = buildQuittance(l, p);
     saveFile(nom, await docx.Packer.toBlob(doc));
-    p.quittanceLe = today(); touch(l); save();
+    p.quittanceLe = today(); touch(l); save(); renderLocs();
     note($('banner'), 'ok', `« ${nom} » téléchargée (dossier Téléchargements).`); setTimeout(() => note($('banner'), '', ''), 6000);
   }
-  document.addEventListener('click', (e) => { const z = e.target.closest('[data-quit]'); if (z) { e.preventDefault(); const [a, b] = z.dataset.quit.split('|'); telechargerQuittance(a, b); } });
+  document.addEventListener('click', (e) => { const z = e.target.closest('[data-quit]'); if (z) { e.preventDefault(); const [a, b] = z.dataset.quit.split('|'); telechargerQuittance(a, b).then(() => { if ($('dlg').open && quitEnCours === a) ouvrirQuittances(a); }); } });
+  function dernierPaiement(l) { return [...(l.paiements || [])].sort((a, b) => String(b.echeance).localeCompare(String(a.echeance)) || String(b.recu).localeCompare(String(a.recu)))[0]; }
+  var quitEnCours = null;
+  function ouvrirQuittances(locId) {
+    const l = S.locs.find((x) => x.id === locId); if (!l) return;
+    quitEnCours = locId;
+    const pays = [...(l.paiements || [])].sort((a, b) => String(b.echeance).localeCompare(String(a.echeance)));
+    $('dlg-title').textContent = `Quittances – ${locName(l)}`;
+    $('dlg-body').innerHTML = pays.map((x) => {
+      const partiel = Number(x.montant) < Number(x.du ?? echeance(l)) - 0.009;
+      return `<div class="dlg-item"><div>Échéance du ${fd(x.echeance)}<div class="muted small">reçu le ${fd(x.recu)} · ${eur(x.montant)}${partiel ? ' · paiement partiel' : ''}${x.quittanceLe ? ` · quittance faite le ${fd(x.quittanceLe)}` : ''}</div></div><div class="r"><button type="button" class="btn small${x.quittanceLe ? '' : ' primary'}" data-quit="${esc(l.id)}|${esc(x.id)}">${partiel ? 'Reçu' : 'Quittance'}</button></div></div>`;
+    }).join('');
+    const dlg = $('dlg'); if (!dlg.open) dlg.showModal();
+  }
+  document.addEventListener('click', (e) => { const z = e.target.closest('[data-quitlist]'); if (z) { e.preventDefault(); ouvrirQuittances(z.dataset.quitlist); } });
 
   // ---------- révision annuelle du loyer (IRL, article 7 du contrat) ----------
   function revisionDue(l) {
@@ -24096,7 +24111,7 @@ function eurWords(n) {
       <td>${eur(echeance(l))} <span class="muted">${p[2]}</span>${p[1] > 1 ? `<div class="muted small">${eur(l.loyer)} / mois</div>` : ''}</td>
       <td>${l.statut === 'en cours' ? fd(l.prochainPaiement) : `<span class="muted small">fin le ${fd(l.dateFin)}</span>`}</td>
       <td>${delai}${(() => { const r = (l.relances || []).filter((x) => x.echeance === l.prochainPaiement).pop(); return r && l.statut === 'en cours' ? `<div class="muted small">relancé le ${fd(r.date)} (${esc(r.canal)})</div>` : ''; })()}${revisionDue(l) ? `<div><span class="pill busy">révision du loyer le ${fd(revisionDue(l))}</span></div>` : ''}</td>
-      <td><div class="actions" style="justify-content:flex-end">${l.statut === 'en cours' && l.prochainPaiement && (e.cls === 'late' || e.cls === 'soon') ? `<button class="btn small${e.cls === 'late' ? ' danger' : ''}" data-relance="${esc(l.id)}">Relancer</button>` : ''}${revisionDue(l) ? `<button class="btn small" data-reviser="${esc(l.id)}">Réviser le loyer</button>` : ''}${l.statut === 'en cours' ? `<span data-paywrap="${esc(l.id)}"><button class="btn small pay" data-pay="${esc(l.id)}" ${l.prochainPaiement ? '' : 'disabled title="Indiquez d’abord la date du prochain paiement (Modifier)"'}>Paiement reçu</button></span>` : ''}<button class="btn small" data-editloc="${esc(l.id)}">Modifier</button><button class="btn small${contratAncien ? ' primary' : ''}" data-dl="${esc(l.id)}" ${contratAncien ? 'title="Le box, le locataire ou vos coordonnées ont changé depuis le dernier contrat téléchargé"' : ''}>${contratAncien ? 'Contrat à mettre à jour' : 'Contrat'}</button>${l.statut === 'en cours' ? `<span data-endwrap="${esc(l.id)}"><button class="btn small" data-end="${esc(l.id)}">Terminer</button></span>` : ''}</div></td></tr>`;
+      <td><div class="actions" style="justify-content:flex-end">${l.statut === 'en cours' && l.prochainPaiement && (e.cls === 'late' || e.cls === 'soon') ? `<button class="btn small${e.cls === 'late' ? ' danger' : ''}" data-relance="${esc(l.id)}">Relancer</button>` : ''}${revisionDue(l) ? `<button class="btn small" data-reviser="${esc(l.id)}">Réviser le loyer</button>` : ''}${l.statut === 'en cours' ? `<span data-paywrap="${esc(l.id)}"><button class="btn small pay" data-pay="${esc(l.id)}" ${l.prochainPaiement ? '' : 'disabled title="Indiquez d’abord la date du prochain paiement (Modifier)"'}>Paiement reçu</button></span>` : ''}${(() => { const dp = dernierPaiement(l); if (!dp) return ''; const n = (l.paiements || []).length; return `<button class="btn small" data-quit="${esc(l.id)}|${esc(dp.id)}" title="Quittance de l’échéance du ${fd(dp.echeance)} (payée le ${fd(dp.recu)})">Quittance${dp.quittanceLe ? ' ✓' : ''}</button>${n > 1 ? `<button class="btn small" data-quitlist="${esc(l.id)}" title="Toutes les quittances (${n} paiements)" aria-label="Toutes les quittances">…</button>` : ''}`; })()}<button class="btn small" data-editloc="${esc(l.id)}">Modifier</button><button class="btn small${contratAncien ? ' primary' : ''}" data-dl="${esc(l.id)}" ${contratAncien ? 'title="Le box, le locataire ou vos coordonnées ont changé depuis le dernier contrat téléchargé"' : ''}>${contratAncien ? 'Contrat à mettre à jour' : 'Contrat'}</button>${l.statut === 'en cours' ? `<span data-endwrap="${esc(l.id)}"><button class="btn small" data-end="${esc(l.id)}">Terminer</button></span>` : ''}</div></td></tr>`;
     }).join('')}</tbody></table>`;
   }
   $('fl-lieu').addEventListener('change', renderLocs);
